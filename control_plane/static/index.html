@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent control plane</title>
+<link rel="stylesheet" href="/style.css">
+<body>
+<main>
+<h1>Agent control plane</h1>
+<p>Local simulation · Dispatch reserves logical slots. Complete or fail a job to release them.</p>
+<form>
+<label>Bot <select name="bot"></select></label>
+<label>Title <input name="title" required maxlength="160"></label>
+<label>Queue <select name="queue"></select></label>
+<label>Slots <input name="slots" type="number" value="1" min="1" required></label>
+<label>Priority <input name="priority" type="number" value="5" min="0" max="9" required></label>
+<button>Submit</button>
+</form>
+<p><button id="tick">Dispatch</button> <button id="refresh">Refresh</button></p>
+<p role="alert"></p>
+<h2>Bot activity</h2><ul id="bots"></ul>
+<h2>Jobs</h2><ol id="jobs"></ol>
+<h2>Incidents</h2><ul id="incidents"></ul>
+</main>
+<script type="module" src="/app.mjs"></script>
+</body>
+</html>

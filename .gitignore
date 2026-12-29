@@ -1,0 +1,13 @@
+.omx/
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db*
+*.log
+.env*
+/config.json
+state/
+.coverage
+node_modules/
+.DS_Store

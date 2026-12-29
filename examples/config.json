@@ -1,0 +1,6 @@
+{
+  "port": 8765,
+  "database": "../state/demo.sqlite3",
+  "bots": ["planner", "builder"],
+  "queues": {"cpu": ["slot-a", "slot-b"], "review": ["slot-b"]}
+}

@@ -145,6 +145,73 @@ terminal outcome, capacity remains reserved indefinitely. There is no automatic
 expiry, forced release, distributed fencing or repair of corrupted records.
 Keep manual and external deployments on separate databases.
 
+## Coordinate workers and confirm capacity
+
+Run `python3 -m examples.coordination` for a deterministic in-memory example
+that combines the [tick loop](control_plane/ticks.py), [inventory](control_plane/devices.py)
+and [local handoffs](control_plane/handoffs.py). No sleep or network is needed.
+
+| Tick | Observation | Leases | Unread worker receipts | Unread job outcomes |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Device busy | 0 | 0 | 0 |
+| 2 | Device idle twice, writer replies twice with the same result | 1 | 1 | 0 |
+| 3 | Executor confirms termination and reviewer replies | 0 | 2 | 1 |
+
+### Scheduling
+
+`TickLoop().run(runtime.tick)` waits for a call to `wake()`. Pass
+`interval=5` to the constructor for an additional tick after five seconds
+without a wake. Calls before a tick coalesce. Waking during a tick schedules
+another pass. `stop()` ends the loop after any current callback returns and
+discards pending work. The loop is single-use after stop. Exceptions propagate
+to the caller, which owns retry policy.
+
+For background use, create the SQLite connection and runtime **inside** the
+thread that calls `run`. Other threads can call `wake` and `stop`. Join the
+thread before shutdown and close the connection in its owning thread. Keep
+one dispatcher per database. Wakes live in memory, so wake once on startup
+to discover persisted work. The HTTP demo still dispatches only on request.
+
+### Device observations
+
+Map each slot to a distinct `Device(host, name)` and pass
+`ConfirmedProbe(topology, inventory)` to `Runtime`. An `Inventory.poll`
+implementation supplies a mapping of devices to immutable readings. Both
+polls must report online, not busy and exactly zero processes. Missing readings,
+unmapped slots, malformed flags and repeated or decreasing sequence numbers
+block that slot. Poll exceptions abort new allocation. SQLite leases remain
+the final local allocation check.
+
+Sequence numbers are nonnegative integers tracked per device within one
+probe instance. The two polls run back to back. Real adapters must enforce
+sample age, minimum time separation and hardware-specific checks, including
+after restarts. A sequence number alone cannot prove freshness or prevent
+another scheduler from taking a device.
+
+### Local conversations
+
+A conversation is the pair (job owner, channel). Multiple workers can take
+assignments concurrently in one channel and a bot can have multiple channels.
+Use one SQLite connection per calling thread. The Python interface is local.
+
+- `LocalHandoffs(db).send(key, job_id, channel, worker)` records a running
+  job assignment. Choose a unique request key across the database. Retrying
+  with identical fields returns the same key, including after job completion.
+- `finish(key, worker, outcome)` returns a durable receipt ID for `completed`
+  or `failed`. Identical retries return that ID. Conflicting fields, workers
+  or outcomes raise `Conflict`. Late receipts are allowed. They never change
+  the job state or release leases.
+- `mark_read(bot, channel, receipt_id)` acknowledges one worker receipt.
+  The existing HTTP read action continues to cover job completions only.
+
+Opening a database adds handoffs and receipts tables. The state snapshot and
+`GET /api/state` expose `channels` (assignments and unread receipt IDs) and
+`fleet.worker_unread`. Keep labels and keys free of sensitive data. The
+`Handoffs` protocol covers submission and completion. A remote adapter would
+need authenticated worker identity, durable delivery, reconciliation and a
+retention policy. Local deduplication cannot guarantee exactly-once external
+execution.
+
 ## Tests
 
 Run from the repository root. The Python suite uses isolated databases and an
@@ -160,7 +227,7 @@ node --test tests/*.test.mjs
 
 The supplied adapters simulate logical resources. The manual dashboard assumes
 all configured slots are healthy. No remote launcher, hardware discovery,
-live agent messaging or background polling is included. External adapters
+or live agent messaging is included. The HTTP demo starts no background loop. External adapters
 must provide bounded calls, durable execution records, resource isolation,
 authorization and operational monitoring. Do not expose the demo HTTP server
 as a production worker controller.

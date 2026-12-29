@@ -1,5 +1,6 @@
 from collections import Counter
 
+from .handoffs import conversations
 from .scheduler import Conflict, TRANSITIONS, integer, transaction
 
 
@@ -22,6 +23,7 @@ def snapshot(db, config):
              for bot in config["bots"]}
     with db:
         db.execute("BEGIN")
+        channels = conversations(db)
         jobs = [dict(row) for row in db.execute("""
             SELECT jobs.*,backend,observation,event_id,coalesce(through_id,0) AS watermark
             FROM jobs LEFT JOIN executions USING(job_id)
@@ -59,5 +61,7 @@ def snapshot(db, config):
         "slots": len({s for pool in config["queues"].values() for s in pool}),
         "leased_slots": len(leases),
         "uncertain": uncertain,
+        "worker_unread": sum(len(c["unread"]) for c in channels),
     }
-    return dict(fleet=fleet, bots=flows, queues=config["queues"], jobs=jobs, leases=leases)
+    return dict(fleet=fleet, bots=flows, queues=config["queues"], jobs=jobs,
+                leases=leases, channels=channels)

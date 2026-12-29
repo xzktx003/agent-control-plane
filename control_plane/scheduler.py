@@ -28,6 +28,16 @@ def connect(path):
             job_id INTEGER PRIMARY KEY REFERENCES jobs,
             backend TEXT NOT NULL, observation TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS handoffs (
+            request_key TEXT PRIMARY KEY NOT NULL, job_id INTEGER NOT NULL REFERENCES jobs,
+            channel TEXT NOT NULL, worker TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS receipts (
+            receipt_id INTEGER PRIMARY KEY,
+            request_key TEXT UNIQUE NOT NULL REFERENCES handoffs,
+            outcome TEXT NOT NULL CHECK(outcome IN ('completed','failed')),
+            seen INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS reads (
             bot TEXT PRIMARY KEY, through_id INTEGER NOT NULL
         );

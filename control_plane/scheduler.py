@@ -24,6 +24,10 @@ def connect(path):
         CREATE TABLE IF NOT EXISTS leases (
             slot TEXT PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs
         );
+        CREATE TABLE IF NOT EXISTS executions (
+            job_id INTEGER PRIMARY KEY REFERENCES jobs,
+            backend TEXT NOT NULL, observation TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS reads (
             bot TEXT PRIMARY KEY, through_id INTEGER NOT NULL
         );
@@ -69,12 +73,15 @@ TRANSITIONS = {
 }
 
 
-def transition(db, job_id, version, action):
+def transition(db, job_id, version, action, *, backend=None):
     with transaction(db):
         row = db.execute("SELECT status,version FROM jobs WHERE job_id=?",
                          (integer(job_id),)).fetchone()
         if not row or row["version"] != integer(version):
             raise Conflict("missing job or stale version")
+        owner = db.execute("SELECT backend FROM executions WHERE job_id=?", (job_id,)).fetchone()
+        if (owner[0] if owner else None) != backend:
+            raise Conflict("execution belongs to another controller")
         status = TRANSITIONS.get(row["status"], {}).get(action)
         if not status:
             raise Conflict("invalid transition")
@@ -84,11 +91,12 @@ def transition(db, job_id, version, action):
               finished_at=CASE WHEN ? THEN CURRENT_TIMESTAMP END WHERE job_id=?
         """, (status, terminal, job_id))
         if row["status"] == "running":
+            db.execute("DELETE FROM executions WHERE job_id=?", (job_id,))
             db.execute("DELETE FROM leases WHERE job_id=?", (job_id,))
             db.execute("INSERT INTO completions(job_id) VALUES(?)", (job_id,))
 
 
-def dispatch_tick(db, queues, idle):
+def dispatch_tick(db, queues, idle, *, backend=None):
     """Only explicitly confirmed idle slots may be allocated."""
     dispatched = []
     with transaction(db):
@@ -105,6 +113,8 @@ def dispatch_tick(db, queues, idle):
             jid = job["job_id"]
             db.executemany("INSERT INTO leases VALUES(?,?)", [(s, jid) for s in chosen])
             db.execute("UPDATE jobs SET status='running',version=version+1 WHERE job_id=?", (jid,))
+            if backend is not None:
+                db.execute("INSERT INTO executions VALUES(?,?,'unknown')", (jid, backend))
             busy.update(chosen)
             dispatched.append(jid)
     return dispatched

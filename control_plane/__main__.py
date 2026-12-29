@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .bot_flow import mark_read, snapshot
+from .runtime import Runtime, SimulatedExecutor, SimulatedProbe
 from .scheduler import Conflict, connect, dispatch_tick, integer, submit, transition
 
 
@@ -22,16 +23,19 @@ def load_config(path):
             and all(names(slots) for slots in queues.values())):
         raise ValueError("expected unique bot names and named queues with unique slots")
     integer(config["port"], 65535)
-    config["database"] = path.parent / os.getenv("ACP_DATABASE", config["database"])
+    database = os.getenv("ACP_DATABASE", config["database"])
+    config["database"] = database if database == ":memory:" else path.parent / database
     return config
 
 
-def command(db, config, body):
+def command(db, config, body, runtime=None):
     action = body["action"]
     if action == "submit":
         return submit(db, config, body["bot"], body["title"], body["queue"],
                       body.get("priority", 5), body.get("slots", 1))
     if action == "tick":
+        if runtime is not None:
+            return runtime.tick()
         queues = config["queues"]
         return dispatch_tick(db, queues, {s: True for slots in queues.values() for s in slots})
     if action == "read":
@@ -78,7 +82,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(415, "JSON required")
             try:
                 size = integer(int(self.headers["Content-Length"]), 8192)
-                result = command(db, config, json.loads(self.rfile.read(size)))
+                result = command(db, config, json.loads(self.rfile.read(size)),
+                                 getattr(self.server, "runtime", None))
             except Conflict as error:
                 return self.reply(409, str(error))
             except (ValueError, KeyError, TypeError, RecursionError):
@@ -92,11 +97,14 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default=Path("examples/config.json"))
+    parser.add_argument("--simulate", action="store_true", help="use disposable in-memory jobs and executor")
     args = parser.parse_args()
     config = load_config(args.config)
     with HTTPServer(("127.0.0.1", config["port"]), Handler) as server:
         server.config = config
-        server.db = connect(config["database"])
+        server.db = connect(":memory:" if args.simulate else config["database"])
+        if args.simulate:
+            server.runtime = Runtime(server.db, config["queues"], SimulatedProbe(), SimulatedExecutor())
         try:
             snapshot(server.db, config)
             print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)

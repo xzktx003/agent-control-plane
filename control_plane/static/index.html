@@ -7,7 +7,8 @@
 <body>
 <main>
 <h1>Agent control plane</h1>
-<p>Local simulation · Dispatch reserves logical slots. Complete or fail a job to release them.</p>
+<p>Dispatch reserves logical slots. In simulator mode, dispatch again to settle the previous batch.</p>
+<p id="fleet"></p>
 <form>
 <label>Bot <select name="bot"></select></label>
 <label>Title <input name="title" required maxlength="160"></label>

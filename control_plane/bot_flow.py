@@ -23,17 +23,26 @@ def snapshot(db, config):
     with db:
         db.execute("BEGIN")
         jobs = [dict(row) for row in db.execute("""
-            SELECT jobs.*,event_id,coalesce(through_id,0) AS watermark
-            FROM jobs LEFT JOIN completions USING(job_id) LEFT JOIN reads USING(bot)
+            SELECT jobs.*,backend,observation,event_id,coalesce(through_id,0) AS watermark
+            FROM jobs LEFT JOIN executions USING(job_id)
+            LEFT JOIN completions USING(job_id) LEFT JOIN reads USING(bot)
             ORDER BY priority,job_id
         """)]
         leases = [dict(row) for row in db.execute("SELECT * FROM leases ORDER BY slot")]
+    uncertain = []
+    counts = Counter()
     for job in jobs:
         flow = flows.get(job["bot"])
         if flow is None:
             raise ValueError("database contains an unconfigured bot")
         status = job["status"]
         job["actions"] = list(TRANSITIONS.get(status, {}))
+        if job["backend"]:
+            job["actions"] = []
+        if job["observation"] == "unknown":
+            job["alert_flags"] = ["execution_unknown"]
+            uncertain.append(job["job_id"])
+        counts[status] += 1
         flow["counts"][status] += 1
         if status == "pending":
             flow["approvals"].append(job["job_id"])
@@ -41,4 +50,14 @@ def snapshot(db, config):
             flow["active"].append(job["job_id"])
         if job["event_id"] and job["event_id"] > job["watermark"]:
             flow["unread"].append(job["event_id"])
-    return dict(bots=flows, queues=config["queues"], jobs=jobs, leases=leases)
+    fleet = {
+        "bots": len(flows),
+        "active_bots": sum(bool(flow["active"]) for flow in flows.values()),
+        "pending_bots": sum(bool(flow["approvals"]) for flow in flows.values()),
+        "unread": sum(len(flow["unread"]) for flow in flows.values()),
+        "counts": counts,
+        "slots": len({s for pool in config["queues"].values() for s in pool}),
+        "leased_slots": len(leases),
+        "uncertain": uncertain,
+    }
+    return dict(fleet=fleet, bots=flows, queues=config["queues"], jobs=jobs, leases=leases)

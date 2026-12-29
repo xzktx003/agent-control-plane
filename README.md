@@ -2,8 +2,8 @@
 
 A single-user dashboard for coordinating work across bots. Submit a job, review
 it, reserve shared resources and track unread outcomes. The demo runs entirely
-on your machine with Python and SQLite. Bots are logical owners. You supply the
-outcomes manually.
+on your machine with Python and SQLite. Bots are logical owners. By default you supply outcomes manually. An optional simulator settles
+jobs on the next dispatch.
 
 ## Run locally
 
@@ -83,6 +83,68 @@ Each job lists valid actions. Refresh on HTTP 409 before deciding whether to
 retry. Submission creates a new job on each call. After a connection error,
 check state first.
 
+## Reproduce a 100-agent run
+
+```sh
+python3 -m examples.fleet
+python3 -m control_plane --simulate
+```
+
+The first command submits and approves one job per synthetic bot. Two queues
+share ten logical slots. Every tenth bot is configured to fail. Expect 90
+completed, 10 failed, 100 unread outcomes and zero remaining leases after 12
+ticks. This exercises 100 logical owners in one process. It measures neither
+parallel worker throughput nor model performance.
+
+The second command starts a separate empty dashboard. It always uses memory
+and ignores the database path. Submit and approve a job, then click Dispatch
+twice. The first click reserves capacity and the next confirms completion.
+Stop the process to discard all simulator state. Omit `--simulate` to return
+to the persistent manual dashboard.
+
+## Adapter and reconciliation contract
+
+`control_plane/runtime.py` supplies synchronous Python protocols. To embed the
+scheduler, pass an open connection from `connect`, validated queues and adapter
+instances to `Runtime(db, queues, probe, executor)`. See
+[the complete example](examples/fleet.py). Use one controller per database and
+one stable backend name per execution system. Keep adapter selection in trusted
+Python code. HTTP requests cannot choose a plugin or provide commands.
+
+1. `runtime.tick()` first calls `reconcile()` on existing assignments owned by
+   this backend. Call `reconcile()` directly to poll without starting new work.
+2. `probe.sample(slots)` receives distinct configured slot names. Return a fresh
+   mapping. Only literal True makes a slot eligible. Missing, false and unknown
+   entries block allocation. A probe exception propagates before new reservations.
+   Earlier reconciliation commits still stand.
+3. A single SQLite transaction records leases, running status and backend
+   ownership. `executor.start(assignment)` runs after commit. The immutable
+   assignment includes job ID, version, bot, title, queue and sorted slots.
+   Treat titles as untrusted text. Use a database-specific namespace plus job
+   ID and version as an idempotency key. Tick returns newly reserved IDs,
+   including reservations whose launch could not be confirmed.
+4. `executor.observe(assignment)` must give repeatable results. Return
+   `completed` or `failed` only after termination. Both settle the version,
+   release leases and create one unread event atomically. `running` holds
+   leases. An exception, missing result or any other response marks the job
+   uncertain and retains capacity. A start exception also leaves ownership
+   uncertain. The controller never retries a launch blindly.
+
+The existing endpoints and manual job actions remain available. Managed jobs
+have no manual completion actions and reject those requests with 409.
+`GET /api/state` adds job backend and observation fields and a `fleet` summary.
+Active bots have queued, paused or running jobs. Pending bots need approval.
+A bot may count in both groups. Slot capacity counts shared names once.
+The uncertain list contains job IDs needing investigation.
+
+Opening an existing database adds an empty executions table. Existing jobs
+remain manual. After an interrupted launch, reopen with the same durable
+adapter and reconcile against its authoritative records. The in-memory
+simulator cannot restore lost observations. If a backend never establishes a
+terminal outcome, capacity remains reserved indefinitely. There is no automatic
+expiry, forced release, distributed fencing or repair of corrupted records.
+Keep manual and external deployments on separate databases.
+
 ## Tests
 
 Run from the repository root. The Python suite uses isolated databases and an
@@ -96,14 +158,12 @@ node --test tests/*.test.mjs
 
 ## Public scope and safety
 
-This reference implementation has no remote launcher, hardware discovery,
-live agent messaging, background dispatch or automatic recovery. The demo
-tick treats every configured logical slot as healthy. For custom integration,
-call `dispatch_tick(db, queues, idle)` with a fresh slot-to-boolean mapping.
-Only literal true is eligible. A lease records allocation, and carries no
-proof of process liveness. Confirm actual process termination before releasing
-real resources. Design separate reconciliation and authorization before
-connecting external workers.
+The supplied adapters simulate logical resources. The manual dashboard assumes
+all configured slots are healthy. No remote launcher, hardware discovery,
+live agent messaging or background polling is included. External adapters
+must provide bounded calls, durable execution records, resource isolation,
+authorization and operational monitoring. Do not expose the demo HTTP server
+as a production worker controller.
 
 Use on a trusted single-user machine. Any local client can read and change
 state. Host and browser Origin checks provide limited protection. There is

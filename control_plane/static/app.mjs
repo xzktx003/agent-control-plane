@@ -22,6 +22,8 @@ function render(state) {
     select.replaceChildren(...names.map(name => new Option(name, name)));
     if (names.includes(previous)) select.value = previous;
   }
+  const f = state.fleet;
+  find("#fleet").textContent = `${f.active_bots}/${f.bots} active bots · ${f.pending_bots} awaiting approval · ${f.unread} unread · ${f.leased_slots}/${f.slots} slots held · ${f.uncertain.length} uncertain`;
   for (const [bot, {approvals, active, unread}] of Object.entries(state.bots)) {
     const actions = unread.length ? {"Mark read": {action: "read", bot, through_id: Math.max(...unread)}} : {};
     line("#bots", `${bot} · ${approvals.length} pending · ${active.length} active · ${unread.length} unread`, actions);
